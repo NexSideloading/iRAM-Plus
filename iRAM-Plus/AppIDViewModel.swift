@@ -1,121 +1,145 @@
 //
 //  AppIDViewModel.swift
-//  GetMoreRam
+//  iRAM-Plus
 //
-//  Created by s s on 2025/3/15.
+//  Created by NovaDev404
 //
+
 import SwiftUI
 import Foundation
 import StosSign_API
-import StosSign_Auth
 import StosSign_Common
 
-class AppIDModel : ObservableObject, Hashable {
+final class AppIDModel: ObservableObject, Hashable {
     static func == (lhs: AppIDModel, rhs: AppIDModel) -> Bool {
-        return lhs === rhs
+        lhs === rhs
     }
-    
+
     func hash(into hasher: inout Hasher) {
         hasher.combine(ObjectIdentifier(self))
     }
-    
-    var appID: AppID
+
+    let appID: AppID
     @Published var bundleID: String
     @Published var name: String
     @Published var result: String = ""
-    
+
     init(appID: AppID) {
         self.appID = appID
         bundleID = appID.bundleIdentifier
         name = appID.name
     }
-    
+
     func addIncreasedMemory() async throws {
         @Sendable func logging(text: String) {
             Task { @MainActor [weak self] in
                 self?.result += "\(text)\n"
             }
         }
-        
+
         logging(text: "=== Starting Memory Limit Enablement ===")
 
-        guard let team = DataManager.shared.model.team, let session = DataManager.shared.model.session else {
-            logging(text: "ERROR: No team or session found. Please login first.")
+        guard let team = DataManager.shared.model.team,
+              let session = DataManager.shared.model.session else {
+            logging(text: "ERROR: No team or session found. Please log in first.")
             throw "Please Login First"
         }
 
-        logging(text: "Team: \(String(team.identifier.prefix(8)) + "...") (\(team.identifier))")
-        logging(text: "Session: dsid=\(session.dsid)")
-        logging(text: "AppID: \(appID.name) (\(appID.bundleIdentifier))")
+        let enableIncreasedMemoryLimit = UserDefaults.standard.bool(
+            forKey: "enableIncreasedMemoryLimit"
+        )
+        let enableExtendedVirtualAddressing = UserDefaults.standard.bool(
+            forKey: "enableExtendedVirtualAddressing"
+        )
 
-        let enableIncreasedMemoryLimit = UserDefaults.standard.bool(forKey: "enableIncreasedMemoryLimit")
-        let enableExtendedVirtualAddressing = UserDefaults.standard.bool(forKey: "enableExtendedVirtualAddressing")
-
-        logging(text: "Capabilities to enable:")
-        logging(text: "- Increased Memory Limit: \(enableIncreasedMemoryLimit)")
-        logging(text: "- Extended Virtual Addressing: \(enableExtendedVirtualAddressing)")
-        
         var capabilities: [String] = []
-        
         if enableIncreasedMemoryLimit {
-            capabilities.append("INCREASED_MEMORY_LIMIT")
+            // Keep IML isolated. The upstream direct Developer Services flow sends
+            // this capability on its own rather than combining it with EVA.
+            capabilities = ["INCREASED_MEMORY_LIMIT"]
+        } else if enableExtendedVirtualAddressing {
+            capabilities = ["EXTENDED_VIRTUAL_ADDRESSING"]
         }
-        
-        if enableExtendedVirtualAddressing {
-            capabilities.append("EXTENDED_VIRTUAL_ADDRESSING")
-        }
-        
-        logging(text: "Calling AppleAPI.shared.updateAppID with \(capabilities.count) capabilities")
-        
-        do {
-            let cool = try await AppleAPI.shared.updateAppID(appID, capabilities: capabilities, team: team, session: session)
-            
-            logging(text: "Request successful!")
 
-            var successMessage = "✅ Success! "
-            var enabledCapabilities: [String] = []
+        guard !capabilities.isEmpty else {
+            throw "Enable at least one capability in Settings before continuing."
+        }
+
+        logging(text: "Team: \(team.identifier.prefix(8))...")
+        logging(text: "App ID: \(appID.name) (\(appID.bundleIdentifier))")
+        logging(text: "Capabilities requested: \(capabilities.joined(separator: ", "))")
+        if enableIncreasedMemoryLimit && enableExtendedVirtualAddressing {
+            logging(text: "Extended Virtual Addressing was not included; Increased Memory Limit is prioritised.")
+        }
+        logging(text: "Sending a direct Apple Developer Services request...")
+
+        do {
+            let statusCode = try await AppleDeveloperServices.updateCapabilities(
+                for: appID,
+                capabilities: capabilities,
+                team: team,
+                session: session
+            )
+
+            logging(text: "Apple accepted the capability update (HTTP \(statusCode)).")
+            var successMessage = "Apple accepted the capability update."
+
+            if enableIncreasedMemoryLimit && enableExtendedVirtualAddressing {
+                successMessage += "\n\nExtended Virtual Addressing was not included in this request. iRAM+ sends one capability at a time and prioritises Increased Memory Limit when both options are selected."
+            }
 
             if enableIncreasedMemoryLimit {
-                enabledCapabilities.append("Increased Memory Limit")
-            }
-            if enableExtendedVirtualAddressing {
-                enabledCapabilities.append("Extended Virtual Addressing")
+                logging(text: "Checking the downloaded provisioning profile...")
+                do {
+                    let isEnabled = try await AppleDeveloperServices.verifyIncreasedMemoryLimit(
+                        for: appID,
+                        team: team,
+                        session: session
+                    )
+
+                    if isEnabled {
+                        logging(text: "Verified: the provisioning profile contains the Increased Memory Limit entitlement.")
+                        successMessage += "\n\nVerified: Increased Memory Limit is present in the downloaded provisioning profile."
+                    } else {
+                        logging(text: "The profile was downloaded, but the Increased Memory Limit entitlement was not present yet.")
+                        successMessage += "\n\nThe profile check has not picked up Increased Memory Limit yet. Refresh or regenerate the provisioning profile, then sign and reinstall the app."
+                    }
+                } catch {
+                    logging(text: "Profile verification could not be completed: \(error.localizedDescription)")
+                    successMessage += "\n\nApple accepted the request, but iRAM+ could not verify the downloaded provisioning profile: \(error.localizedDescription)"
+                }
             }
 
-            if enabledCapabilities.count == 1 {
-                successMessage += "\(enabledCapabilities[0]) capability has been enabled."
-            } else {
-                successMessage += "\(enabledCapabilities.joined(separator: " and ")) capabilities have been enabled."
+            if UserDefaults.standard.bool(forKey: "enableDebugging") {
+                successMessage += "\n\nApple response: HTTP \(statusCode)"
             }
 
-            let enableDebugging = UserDefaults.standard.bool(forKey: "enableDebugging")
-            if enableDebugging {
-                successMessage += "\n\nAPI Response:\n\(cool)"
-            }
             result = successMessage
-            
-            logging(text: "=== Memory Limit Enablement Completed Successfully ===")
+            logging(text: "=== Capability update request completed ===")
         } catch {
             logging(text: "ERROR: \(error.localizedDescription)")
-            logging(text: "=== Memory Limit Enablement Failed ===")
+            logging(text: "=== Capability update failed ===")
             throw error
         }
     }
-    
 }
 
-class AppIDViewModel : ObservableObject {
-    @Published var appIDs : [AppIDModel] = []
-    
+final class AppIDViewModel: ObservableObject {
+    @Published var appIDs: [AppIDModel] = []
+
     func fetchAppIDs() async throws {
-        guard let team = DataManager.shared.model.team, let session = DataManager.shared.model.session else {
+        guard let team = DataManager.shared.model.team,
+              let session = DataManager.shared.model.session else {
             throw "Please Login First"
         }
-        
-        let ids = try await AppleAPI.shared.fetchAppIDsForTeam(team: team, session: session)
-        appIDs.removeAll()
-        for id in ids {
-            appIDs.append(AppIDModel(appID: id))
+
+        let ids = try await AppleAPI.shared.fetchAppIDsForTeam(
+            team: team,
+            session: session
+        )
+
+        await MainActor.run {
+            appIDs = ids.map { AppIDModel(appID: $0) }
         }
     }
 }
