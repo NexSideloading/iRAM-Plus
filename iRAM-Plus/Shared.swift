@@ -1,138 +1,145 @@
 //
 //  Shared.swift
-//  GetMoreRam
+//  iRAM-Plus
 //
-//  Created by s s on 2025/3/15.
+//  SideSign / AnisetteKit integration.
 //
+
 import SwiftUI
-import StosSign_API
-import StosSign_Auth
-import StosSign_Common
+import SideSign
+import AnisetteKit
 
-class AlertHelper<T> : ObservableObject {
+class AlertHelper<T>: ObservableObject {
     @Published var show = false
-    private var result : T?
-    private var c : CheckedContinuation<Void, Never>? = nil
-    
-    func open() async -> T? {
-        await withCheckedContinuation { c in
-            self.c = c
-            Task { @MainActor [weak self] in
-                self?.show = true
-            }
-        }
-        return self.result
-    }
-    
-    func close(result: T?) {
-        if let c {
-            self.result = result
-            c.resume()
-            self.c = nil
-        }
-        DispatchQueue.main.async {
-            self.show = false
-        }
+    private var result: T?
+    private var continuation: CheckedContinuation<Void, Never>?
 
+    func open() async -> T? {
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            Task { @MainActor [weak self] in self?.show = true }
+        }
+        return result
+    }
+
+    func close(result: T?) {
+        if let continuation {
+            self.result = result
+            continuation.resume()
+            self.continuation = nil
+        }
+        DispatchQueue.main.async { self.show = false }
     }
 }
+
 typealias YesNoHelper = AlertHelper<Bool>
 
-class InputHelper : AlertHelper<String> {
+class InputHelper: AlertHelper<String> {
     @Published var initVal = ""
-    
     func open(initVal: String) async -> String? {
         self.initVal = initVal
         return await super.open()
     }
-    
     override func open() async -> String? {
-        self.initVal = ""
+        initVal = ""
         return await super.open()
     }
 }
 
 extension String: @retroactive Error {}
 extension String: @retroactive LocalizedError {
-    public var errorDescription: String? { return self }
-        
-//    private static var enBundle : Bundle? = {
-//        let language = "en"
-//        let path = Bundle.main.path(forResource:language, ofType: "lproj")
-//        let bundle = Bundle(path: path!)
-//        return bundle
-//    }()
-    
-    var loc: String {
-//        let message = NSLocalizedString(self, comment: "")
-//        if message != self {
-//            return message
-//        }
-//
-//        if let forcedString = String.enBundle?.localizedString(forKey: self, value: nil, table: nil){
-//            return forcedString
-//        }else {
-            return self
-//        }
-    }
-    
-    func localizeWithFormat(_ arguments: CVarArg...) -> String{
+    public var errorDescription: String? { self }
+    var loc: String { self }
+    func localizeWithFormat(_ arguments: CVarArg...) -> String {
         String.localizedStringWithFormat(self.loc, arguments)
     }
-    
 }
 
 class SharedModel: ObservableObject {
     @Published var isLogin = false
-    @AppStorage("AnisetteServer") var anisetteServerURL = "https://ani.jkcoxson.com" {
-        didSet {
-            AnisetteDataHelper.shared.url = URL(string: anisetteServerURL)
-        }
-    }
-    var session: AppleAPISession?
+    @AppStorage("AnisetteServer") var anisetteServerURL = "https://new.ani.sidestore.io"
+    @AppStorage("AnisetteClientInfo") var anisetteClientInfo = "<iMac18,3> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+    @AppStorage("AnisetteUA") var anisetteUA = "AuthKit/1 (Macintosh; OS X 27.0) (com.apple.akd/1.0)"
+    @Published var anisetteHeader: AnisetteRequestHeaders?
+    var session: Session?
     var account: Account?
     var team: Team?
-    
-    init() {
-        AnisetteDataHelper.shared.url = URL(string: anisetteServerURL)
-    }
 }
 
 class DataManager {
     static let shared = DataManager()
     let model = SharedModel()
+
+    static func fetchAnisetteData(
+        logger: (((String) async -> Void))? = nil
+    ) async throws -> AnisetteData {
+        let sharedModel = DataManager.shared.model
+        let server = sharedModel.anisetteServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: server),
+              url.host != nil,
+              let scheme = url.scheme?.lowercased(),
+              ["https", "http"].contains(scheme) else {
+            throw SideSign.AnisetteError.invalidURL
+        }
+
+        await logger?("Anisette URL: \(url.absoluteString)\n")
+        let keychain = Keychain.shared
+        let savedIdentifier = keychain.anisetteDeviceIdentifier
+        let identifier = savedIdentifier ?? UUID()
+        let savedBlob = savedIdentifier == nil ? nil : keychain.adiPb.flatMap { Data(base64Encoded: $0) }
+
+        let manager = AnisetteDataManager(mode: .remote(server: url))
+        let headers = AnisetteRequestHeaders().with {
+            $0.clientInfo = sharedModel.anisetteClientInfo
+            $0.userAgent = sharedModel.anisetteUA
+        }
+        sharedModel.anisetteHeader = headers
+
+        let result: (data: AnisetteData, newAdiBlob: Data?)
+        do {
+            result = try await manager.fetchAnisetteData(
+                identifier: identifier,
+                existingAdiBlob: savedBlob,
+                headers: headers
+            )
+        } catch SideSign.AnisetteError.badServerResponse(_, let payload)
+            where savedBlob != nil && payload.contains("-45061") && !Task.isCancelled {
+            await logger?("Anisette provisioning expired. Retrying with a fresh provisioning session...\n")
+            keychain.adiPb = nil
+            result = try await manager.fetchAnisetteData(identifier: identifier, headers: headers)
+        }
+
+        guard !Task.isCancelled else { throw CancellationError() }
+        if let newBlob = result.newAdiBlob {
+            keychain.identifier = withUnsafeBytes(of: identifier.uuid) {
+                Data($0).base64EncodedString()
+            }
+            keychain.adiPb = newBlob.base64EncodedString()
+        }
+        await logger?("Successfully fetched Anisette data\n")
+        return result.data
+    }
 }
 
 extension Error {
     var detailedDescription: String {
         let localizedError = self as? LocalizedError
         var lines: [String] = []
-        
         if let description = localizedError?.errorDescription, !description.isEmpty {
             lines.append(description)
         } else {
-            let nsError = self as NSError
-            lines.append(nsError.localizedDescription)
+            lines.append((self as NSError).localizedDescription)
         }
-        
-        if let failureReason = localizedError?.failureReason, !failureReason.isEmpty {
-            lines.append("Reason: \(failureReason)")
-        }
-        
-        if let recoverySuggestion = localizedError?.recoverySuggestion, !recoverySuggestion.isEmpty {
-            lines.append("Suggestion: \(recoverySuggestion)")
-        }
-        
+        if let failureReason = localizedError?.failureReason { lines.append("Reason: \(failureReason)") }
+        if let recoverySuggestion = localizedError?.recoverySuggestion { lines.append("Suggestion: \(recoverySuggestion)") }
         let nsError = self as NSError
         if nsError.domain != NSCocoaErrorDomain || nsError.code != 0 {
             lines.append("Domain: \(nsError.domain)")
             lines.append("Code: \(nsError.code)")
         }
-        
         if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
             lines.append("Underlying: \(underlying.detailedDescription)")
         }
-        
         return lines.joined(separator: "\n")
     }
 }

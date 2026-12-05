@@ -232,7 +232,7 @@ enum SideStoreAccountImporter {
         Keychain.shared.appleAccountPassword = account.password
         Keychain.shared.adiPb = account.adiPB
         Keychain.shared.identifier = account.localUser
-        AnisetteDataHelper.shared.resetClientInfo()
+        AnisetteDataManager.shared.clearCache()
 
         return account
     }

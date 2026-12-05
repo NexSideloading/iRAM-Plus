@@ -77,7 +77,24 @@ enum WizardStep: Int, CaseIterable {
 @MainActor
 class WizardViewModel: ObservableObject {
     @Published var currentStep: WizardStep = .welcome
-    @Published var anisetteServerURL: String = "https://ani.jkcoxson.com"
+    @Published var anisetteServerURL: String = DataManager.shared.model.anisetteServerURL {
+        didSet {
+            DataManager.shared.model.anisetteServerURL = anisetteServerURL
+            AnisetteDataManager.shared.clearCache()
+        }
+    }
+    @Published var anisetteClientInfo: String = DataManager.shared.model.anisetteClientInfo {
+        didSet {
+            DataManager.shared.model.anisetteClientInfo = anisetteClientInfo
+            AnisetteDataManager.shared.clearCache()
+        }
+    }
+    @Published var anisetteUA: String = DataManager.shared.model.anisetteUA {
+        didSet {
+            DataManager.shared.model.anisetteUA = anisetteUA
+            AnisetteDataManager.shared.clearCache()
+        }
+    }
     @Published var loginProgress: Double = 0.0
     @Published var loginStatus: String = ""
     @Published var selectedApp: AppIDModel?
@@ -168,9 +185,8 @@ class WizardViewModel: ObservableObject {
                         forKey: "selectedAnisetteServerAddress"
                     )
 
-                    AnisetteDataHelper.shared.url = URL(
-                        string: selectedAnisetteServer.address
-                    )
+                    DataManager.shared.model.anisetteServerURL = selectedAnisetteServer.address
+                    AnisetteDataManager.shared.clearCache()
                 } else {
                     // When switching to Custom, save it as Custom with the current custom URL.
                     UserDefaults.standard.set(
@@ -184,9 +200,8 @@ class WizardViewModel: ObservableObject {
                     )
 
                     anisetteServerURL = customAnisetteURL
-                    AnisetteDataHelper.shared.url = URL(
-                        string: customAnisetteURL
-                    )
+                    DataManager.shared.model.anisetteServerURL = customAnisetteURL
+                    AnisetteDataManager.shared.clearCache()
                 }
             }
         }
@@ -215,9 +230,8 @@ class WizardViewModel: ObservableObject {
                     forKey: "selectedAnisetteServerAddress"
                 )
 
-                AnisetteDataHelper.shared.url = URL(
-                    string: customAnisetteURL
-                )
+                DataManager.shared.model.anisetteServerURL = customAnisetteURL
+                    AnisetteDataManager.shared.clearCache()
             }
         }
     }
@@ -265,7 +279,7 @@ class WizardViewModel: ObservableObject {
         Keychain.shared.appleAccountPassword = nil
         Keychain.shared.appleAccountEmailAddress = nil
 
-        AnisetteDataHelper.shared.resetClientInfo()
+        AnisetteDataManager.shared.clearCache()
 
         sharedModel.session = nil
         sharedModel.account = nil
@@ -349,6 +363,7 @@ class WizardViewModel: ObservableObject {
     }
 
     init() {
+        Keychain.shared.migrateOldCredentials()
         // Load custom URL if saved without triggering didSet.
         let savedCustomURL = UserDefaults.standard.string(
             forKey: "customAnisetteURL"

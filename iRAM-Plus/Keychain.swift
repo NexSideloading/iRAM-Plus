@@ -10,125 +10,127 @@ import Foundation
 import Security
 
 @propertyWrapper
-public struct KeychainItem<Value>
-{
+public struct KeychainItem<Value> {
     public let key: String
-    
+
     public var wrappedValue: Value? {
         get {
-            switch Value.self
-            {
-            case is Data.Type: return Keychain.shared.keychain.data(for: self.key) as? Value
-            case is String.Type: return Keychain.shared.keychain.string(for: self.key) as? Value
+            switch Value.self {
+            case is Data.Type: return Keychain.shared.keychain.data(for: key) as? Value
+            case is String.Type: return Keychain.shared.keychain.string(for: key) as? Value
             default: return nil
             }
         }
         set {
-            switch Value.self
-            {
-            case is Data.Type: Keychain.shared.keychain.set(newValue as? Data, for: self.key)
-            case is String.Type: Keychain.shared.keychain.set(newValue as? String, for: self.key)
+            switch Value.self {
+            case is Data.Type: Keychain.shared.keychain.set(newValue as? Data, for: key)
+            case is String.Type: Keychain.shared.keychain.set(newValue as? String, for: key)
             default: break
             }
         }
     }
-    
-    public init(key: String)
-    {
-        self.key = key
-    }
+
+    public init(key: String) { self.key = key }
 }
 
-public class Keychain
-{
+public class Keychain {
     public static let shared = Keychain()
-    
     fileprivate let keychain = SystemKeychain(service: Bundle.main.bundleIdentifier!)
-    
+
     @KeychainItem(key: "appleAccountEmailAddress")
     public var appleAccountEmailAddress: String?
-    
+
     @KeychainItem(key: "appleAccountPassword")
     public var appleAccountPassword: String?
-    
-    // Old keychain keys for backward compatibility
+
     @KeychainItem(key: "appleIDEmailAddress")
     private var oldAppleIDEmailAddress: String?
-    
+
     @KeychainItem(key: "appleIDPassword")
     private var oldAppleIDPassword: String?
-    
+
     @KeychainItem(key: "identifier")
     public var identifier: String?
-    
+
     @KeychainItem(key: "adiPb")
     public var adiPb: String?
-    
-    private init()
-    {
+
+    /// Converts existing iRAM+ / SideStore identifier storage into an AnisetteKit UUID.
+    var anisetteDeviceIdentifier: UUID? {
+        guard let identifier else { return nil }
+        if let uuid = UUID(uuidString: identifier) { return uuid }
+        if let bytes = Data(base64Encoded: identifier),
+           bytes.count == MemoryLayout<uuid_t>.size {
+            return UUID(uuid: bytes.withUnsafeBytes {
+                $0.loadUnaligned(as: uuid_t.self)
+            })
+        }
+        let uuidString = identifier.replacingOccurrences(
+            of: "^([0-9a-fA-F]{8})([0-9a-fA-F]{4})([0-9a-fA-F]{4})([0-9a-fA-F]{4})([0-9a-fA-F]{12})$",
+            with: "$1-$2-$3-$4-$5",
+            options: .regularExpression
+        )
+        return UUID(uuidString: uuidString)
     }
-    
-    public func reset()
-    {
-        self.appleAccountEmailAddress = nil
-        self.appleAccountPassword = nil
-        self.identifier = nil
-        self.adiPb = nil
+
+    private init() {}
+
+    public func reset() {
+        appleAccountEmailAddress = nil
+        appleAccountPassword = nil
+        identifier = nil
+        adiPb = nil
     }
-    
+
     public func migrateOldCredentials() {
-        // If new keys are empty but old keys have values, migrate them
         if appleAccountEmailAddress == nil && oldAppleIDEmailAddress != nil {
             appleAccountEmailAddress = oldAppleIDEmailAddress
-            oldAppleIDEmailAddress = nil // Clear old value after migration
+            oldAppleIDEmailAddress = nil
         }
         if appleAccountPassword == nil && oldAppleIDPassword != nil {
             appleAccountPassword = oldAppleIDPassword
-            oldAppleIDPassword = nil // Clear old value after migration
+            oldAppleIDPassword = nil
         }
     }
 }
 
 fileprivate struct SystemKeychain {
     let service: String
-    
+
     func data(for key: String) -> Data? {
         var query = baseQuery(for: key)
         query[kSecReturnData as String] = kCFBooleanTrue
         query[kSecMatchLimit as String] = kSecMatchLimitOne
-        
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess else { return nil }
         return result as? Data
     }
-    
+
     func string(for key: String) -> String? {
         guard let data = data(for: key) else { return nil }
         return String(data: data, encoding: .utf8)
     }
-    
+
     func set(_ string: String?, for key: String) {
         set(string?.data(using: .utf8), for: key)
     }
-    
+
     func set(_ data: Data?, for key: String) {
         deleteItem(for: key)
-        
         guard let data else { return }
-        
         var attributes = baseQuery(for: key)
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         attributes[kSecValueData as String] = data
         SecItemAdd(attributes as CFDictionary, nil)
     }
-    
+
     private func deleteItem(for key: String) {
         var query = baseQuery(for: key)
         query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny
         SecItemDelete(query as CFDictionary)
     }
-    
+
     private func baseQuery(for key: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,

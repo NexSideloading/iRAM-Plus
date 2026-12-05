@@ -7,9 +7,8 @@
 
 import SwiftUI
 import UniformTypeIdentifiers
-import StosSign_API
-import StosSign_Auth
-import StosSign_Common
+import SideSign
+import AnisetteKit
 import Combine
 
 // MARK: - Keyboard Avoidance Modifier
@@ -84,7 +83,8 @@ struct WelcomeSlide: View {
             
             Button(action: {
                 DataManager.shared.model.anisetteServerURL = viewModel.anisetteServerURL
-                AnisetteDataHelper.shared.url = URL(string: viewModel.anisetteServerURL)
+                DataManager.shared.model.anisetteServerURL = viewModel.anisetteServerURL
+                AnisetteDataManager.shared.clearCache()
                 viewModel.resetLoginState()
                 
                 // Check if already logged in
@@ -122,6 +122,7 @@ struct SettingsSlide: View {
         VStack(spacing: 20) {
             HStack {
                 Button(action: {
+                    viewModel.loginViewModel.cancelAuthentication()
                     viewModel.goToStep(.welcome)
                 }) {
                     HStack(spacing: 4) {
@@ -194,6 +195,31 @@ struct SettingsSlide: View {
             .cornerRadius(15)
             .padding(.horizontal)
             
+            VStack(alignment: .leading, spacing: 15) {
+                Text("Client Info")
+                    .font(.headline)
+                Text("Apple client metadata sent with Anisette requests.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextEditor(text: $viewModel.anisetteClientInfo)
+                    .font(.system(.footnote, design: .monospaced))
+                    .frame(minHeight: 72)
+                    .padding(6)
+                    .background(Color(UIColor.tertiarySystemGroupedBackground))
+                    .cornerRadius(10)
+                Text("User Agent")
+                    .font(.headline)
+                TextField("AuthKit user agent", text: $viewModel.anisetteUA)
+                    .font(.system(.footnote, design: .monospaced))
+                    .textFieldStyle(.roundedBorder)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+            }
+            .padding()
+            .background(Color(UIColor.secondarySystemGroupedBackground))
+            .cornerRadius(15)
+            .padding(.horizontal)
+
             VStack(alignment: .leading, spacing: 15) {
                 Text("Options")
                     .font(.headline)
@@ -288,7 +314,8 @@ struct SettingsSlide: View {
             
             Button(action: {
                 DataManager.shared.model.anisetteServerURL = viewModel.anisetteServerURL
-                AnisetteDataHelper.shared.url = URL(string: viewModel.anisetteServerURL)
+                DataManager.shared.model.anisetteServerURL = viewModel.anisetteServerURL
+                AnisetteDataManager.shared.clearCache()
                 viewModel.goToStep(.welcome)
             }) {
                 Text("Done")
@@ -577,16 +604,8 @@ struct LoginSlide: View {
     
     func loginButtonClicked() async {
         if viewModel.loginViewModel.needVerificationCode {
-            do {
-                try await viewModel.loginViewModel.verifyTwoFactorCode(verificationCode)
-                isLoggingIn = false
-                // Go directly to apps page after successful 2FA verification
-                viewModel.goToStep(.apps)
-            } catch {
-                viewModel.errorMessage = error.localizedDescription
-                viewModel.showError = true
-                isLoggingIn = false
-            }
+            viewModel.loginViewModel.verificationCode = verificationCode
+            viewModel.loginViewModel.submitVerificationCode()
             return
         }
 
