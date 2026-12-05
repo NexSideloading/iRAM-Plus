@@ -7,6 +7,7 @@
 
 import Foundation
 import CryptoKit
+import SideSign
 
 struct SideStoreAccount: Decodable {
     let version: String
