@@ -262,7 +262,7 @@ struct SettingsSlide: View {
                         .labelsHidden()
                 }
                 
-                Text("At least one entitlement must be enabled, both are recommended")
+                Text("At least one capability must be enabled. When both are selected, iRAM+ prioritises Increased Memory Limit.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -323,6 +323,11 @@ struct LoginSlide: View {
     @State private var verificationCode: String = ""
     @FocusState private var verificationCodeFocused: Bool
     @State private var previousStep: WizardStep = .welcome
+    @State private var showingSideStoreImporter = false
+    @State private var showingSideStorePasswordSheet = false
+    @State private var pendingSideStoreData: Data?
+    @State private var sideStoreExportPassword = ""
+    @State private var importedSideStoreNeedsPassword = false
     
     var body: some View {
         VStack(spacing: 20) {
@@ -412,6 +417,22 @@ struct LoginSlide: View {
                     }
                 }
                 .disabled(viewModel.loginViewModel.isVerificationCodeSubmitting)
+
+                Button {
+                    showingSideStoreImporter = true
+                } label: {
+                    Label("Import from SideStore", systemImage: "square.and.arrow.down")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(isLoggingIn || viewModel.loginViewModel.isLoginInProgress)
+
+                if importedSideStoreNeedsPassword {
+                    Text("SideStore account data imported. This export did not include your Apple Account password. Enter it above, then tap Sign In.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
             }
             .padding()
             .background(Color(UIColor.secondarySystemGroupedBackground))
@@ -497,6 +518,61 @@ struct LoginSlide: View {
                 }
             }
         }
+        .fileImporter(
+            isPresented: $showingSideStoreImporter,
+            allowedContentTypes: [.data],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    handleSideStoreImport(url: url)
+                }
+            case .failure(let error):
+                viewModel.errorMessage = "Could not open the SideStore export: \(error.localizedDescription)"
+                viewModel.showError = true
+            }
+        }
+        .sheet(isPresented: $showingSideStorePasswordSheet) {
+            NavigationView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Enter the password you chose when exporting this file from SideStore.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+
+                    SecureField("Export password", text: $sideStoreExportPassword)
+                        .textFieldStyle(.roundedBorder)
+
+                    Spacer()
+                }
+                .padding()
+                .navigationTitle("Unlock SideStore Export")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") {
+                            pendingSideStoreData = nil
+                            sideStoreExportPassword = ""
+                            showingSideStorePasswordSheet = false
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Decrypt") {
+                            guard let data = pendingSideStoreData else {
+                                showingSideStorePasswordSheet = false
+                                return
+                            }
+                            importSideStoreAccount(data: data, filePassword: sideStoreExportPassword)
+                            pendingSideStoreData = nil
+                            sideStoreExportPassword = ""
+                            showingSideStorePasswordSheet = false
+                        }
+                        .disabled(sideStoreExportPassword.isEmpty)
+                    }
+                }
+            }
+            .presentationDetents([.medium])
+        }
     }
     
     func loginButtonClicked() async {
@@ -515,6 +591,7 @@ struct LoginSlide: View {
         }
 
         isLoggingIn = true
+        importedSideStoreNeedsPassword = false
         viewModel.loginViewModel.appleAccount = appleAccount
         viewModel.loginViewModel.password = password
         
@@ -554,33 +631,60 @@ struct LoginSlide: View {
     }
     
     private func handleSideStoreImport(url: URL) {
-        guard url.startAccessingSecurityScopedResource() else {
-            viewModel.errorMessage = "Could not access the file"
-            viewModel.showError = true
-            return
+        let accessedSecurityScopedResource = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessedSecurityScopedResource {
+                url.stopAccessingSecurityScopedResource()
+            }
         }
-        
-        defer { url.stopAccessingSecurityScopedResource() }
-        
+
         do {
             let data = try Data(contentsOf: url)
-            let account = try SideStoreAccountImporter.importAccount(from: data)
-            
+            if SideStoreAccountImporter.requiresPassword(for: data) {
+                pendingSideStoreData = data
+                sideStoreExportPassword = ""
+                showingSideStorePasswordSheet = true
+            } else {
+                importSideStoreAccount(data: data, filePassword: nil)
+            }
+        } catch {
+            viewModel.errorMessage = "Failed to read the SideStore export: \(error.localizedDescription)"
+            viewModel.showError = true
+        }
+    }
+
+    private func importSideStoreAccount(data: Data, filePassword: String?) {
+        do {
+            let account = try SideStoreAccountImporter.importAccount(
+                from: data,
+                filePassword: filePassword
+            )
+
+            appleAccount = account.email
+            password = account.password ?? ""
             viewModel.loginViewModel.appleAccount = account.email
-            viewModel.loginViewModel.password = account.password
-            
-            // Connect progress callback
+            viewModel.loginViewModel.password = account.password ?? ""
+
+            importedSideStoreNeedsPassword = account.password?.isEmpty != false
+            guard !importedSideStoreNeedsPassword else {
+                return
+            }
+
+            isLoggingIn = true
             viewModel.loginViewModel.progressCallback = { progress, status in
                 Task { @MainActor in
                     viewModel.updateLoginProgress(progress: progress, status: status)
                 }
             }
-            
+
             Task {
                 do {
                     try await viewModel.loginViewModel.login()
+                    isLoggingIn = false
+                    importedSideStoreNeedsPassword = false
                     viewModel.nextStep()
                 } catch {
+                    isLoggingIn = false
                     viewModel.errorMessage = error.localizedDescription
                     viewModel.showError = true
                 }
