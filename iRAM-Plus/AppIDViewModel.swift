@@ -12,8 +12,8 @@ import AnisetteKit
 
 @MainActor
 final class AppIDModel: ObservableObject, Hashable {
-    static func == (lhs: AppIDModel, rhs: AppIDModel) -> Bool { lhs === rhs }
-    func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+    nonisolated static func == (lhs: AppIDModel, rhs: AppIDModel) -> Bool { lhs === rhs }
+    nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 
     let appID: AppID
     @Published var bundleID: String

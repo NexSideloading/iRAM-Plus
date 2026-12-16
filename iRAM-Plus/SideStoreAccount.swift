@@ -105,7 +105,7 @@ enum SideStoreConfigurationFile {
     private static let iterationCount = 10_000
     private static let minimumSealedBoxLength = 28
 
-    private static func normalizedJSONData(_ data: Data) -> Data {
+    static func normalizedJSONData(_ data: Data) -> Data {
         if data.starts(with: [0xEF, 0xBB, 0xBF]) {
             return Data(data.dropFirst(3))
         }
