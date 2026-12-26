@@ -49,10 +49,10 @@ public class Keychain {
     @KeychainItem(key: "appleIDPassword")
     private var oldAppleIDPassword: String?
 
-    @KeychainItem(key: "identifier")
+    @KeychainItem(key: "identifier_v2")
     public var identifier: String?
 
-    @KeychainItem(key: "adiPb")
+    @KeychainItem(key: "adiPb_v2")
     public var adiPb: String?
 
     /// Converts existing iRAM+ / SideStore identifier storage into an AnisetteKit UUID.

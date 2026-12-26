@@ -67,25 +67,7 @@ final class LoginViewModel: ObservableObject {
             DeveloperPortal.shared.customHeaders.grandSlam.userAgent = DataManager.shared.model.anisetteUA
             DeveloperPortal.shared.customHeaders.appleAuth.userAgent = DataManager.shared.model.anisetteUA
 
-            progressCallback?(0.1, "Fetching Anisette data...")
-            logs += "Fetching Anisette data...\n"
-            let anisetteData = try await DataManager.fetchAnisetteData { [weak self] message in
-                await MainActor.run { self?.logs += message }
-            }
-            guard !isAuthenticationCancellationRequested else { throw CancellationError() }
-
-            progressCallback?(0.35, "Authenticating with Apple...")
-            logs += "Starting Apple authentication...\n"
-            let authentication = try await DeveloperPortal.shared.authenticate(
-                appleID: appleAccount,
-                password: password,
-                anisetteData: anisetteData,
-                xcodeVersion: "26.0",
-                verificationHandler: { [weak self] request in
-                    guard let self else { return .cancel }
-                    return await self.respondToVerification(request)
-                }
-            )
+            let authentication = try await authenticateWithAnisetteRecovery()
             guard !isAuthenticationCancellationRequested else { throw CancellationError() }
 
             progressCallback?(0.7, "Fetching developer teams...")
@@ -118,6 +100,54 @@ final class LoginViewModel: ObservableObject {
             }
             throw error
         }
+    }
+
+
+    /// Apple can reject an otherwise provisioned Anisette identity with -29004.
+    /// Only that environment error triggers a fresh identity; credential and 2FA
+    /// errors are returned immediately and never blindly retried.
+    private func authenticateWithAnisetteRecovery(maxAttempts: Int = 20) async throws -> AuthSession {
+        for attempt in 1...maxAttempts {
+            guard !isAuthenticationCancellationRequested else { throw CancellationError() }
+
+            if attempt > 1 {
+                Keychain.shared.identifier = nil
+                Keychain.shared.adiPb = nil
+                logs += "Apple rejected the Anisette identity (-29004). Requesting a fresh identity (\(attempt)/\(maxAttempts))...\n"
+                try await Task.sleep(nanoseconds: 500_000_000)
+                guard !isAuthenticationCancellationRequested else { throw CancellationError() }
+            }
+
+            progressCallback?(0.1, "Fetching Anisette data (attempt \(attempt)/\(maxAttempts))...")
+            logs += "Fetching Anisette data (attempt \(attempt)/\(maxAttempts))...\n"
+            let anisetteData = try await DataManager.fetchAnisetteData { [weak self] message in
+                await MainActor.run { self?.logs += message }
+            }
+            guard !isAuthenticationCancellationRequested else { throw CancellationError() }
+
+            progressCallback?(0.35, "Authenticating with Apple...")
+            logs += "Starting Apple authentication...\n"
+
+            do {
+                return try await DeveloperPortal.shared.authenticate(
+                    appleID: appleAccount,
+                    password: password,
+                    anisetteData: anisetteData,
+                    xcodeVersion: "27.0 (27A5218g)",
+                    verificationHandler: { [weak self] request in
+                        guard let self else { return .cancel }
+                        return await self.respondToVerification(request)
+                    }
+                )
+            } catch let serverError as ServerError {
+                guard case .underlyingError(let code, _) = serverError, code == -29004 else {
+                    throw serverError
+                }
+                guard attempt < maxAttempts else { throw serverError }
+            }
+        }
+
+        throw "Apple rejected all Anisette identities. Try a different Anisette server and sign in again."
     }
 
     private func respondToVerification(_ request: TwoFactorRequest) async -> TwoFactorResponse {
