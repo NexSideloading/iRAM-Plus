@@ -58,8 +58,8 @@ extension String: @retroactive LocalizedError {
 class SharedModel: ObservableObject {
     @Published var isLogin = false
     @AppStorage("AnisetteServer") var anisetteServerURL = "https://new.ani.sidestore.io"
-    @AppStorage("AnisetteClientInfo") var anisetteClientInfo = "<iMac18,3> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-    @AppStorage("AnisetteUA") var anisetteUA = "AuthKit/1 (Macintosh; OS X 27.0) (com.apple.akd/1.0)"
+    @AppStorage("AnisetteClientInfoV2") var anisetteClientInfo = "<MacBookPro17,1> <Mac OS X;26.2.2;25C56> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+    @AppStorage("AnisetteUAV2") var anisetteUA = "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0"
     @Published var anisetteHeader: AnisetteRequestHeaders?
     var session: Session?
     var account: Account?
