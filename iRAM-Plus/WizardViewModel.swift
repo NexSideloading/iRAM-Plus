@@ -84,18 +84,6 @@ class WizardViewModel: ObservableObject {
             AnisetteDataManager.shared.clearCache()
         }
     }
-    @Published var anisetteClientInfo: String = DataManager.shared.model.anisetteClientInfo {
-        didSet {
-            DataManager.shared.model.anisetteClientInfo = anisetteClientInfo
-            AnisetteDataManager.shared.clearCache()
-        }
-    }
-    @Published var anisetteUA: String = DataManager.shared.model.anisetteUA {
-        didSet {
-            DataManager.shared.model.anisetteUA = anisetteUA
-            AnisetteDataManager.shared.clearCache()
-        }
-    }
     @Published var loginProgress: Double = 0.0
     @Published var loginStatus: String = ""
     @Published var selectedApp: AppIDModel?
