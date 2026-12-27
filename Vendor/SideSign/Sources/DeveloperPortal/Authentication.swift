@@ -27,24 +27,23 @@ public extension DeveloperPortal {
         debugLog("[SideSign] Starting authenticate...")
         verboseLog("[SideSign] Authenticating Apple ID: \(sanitizedAppleID)")
 
-        let clientDictionary: [String: any Sendable] = [
-            "bootstrap": true,
-            "icscrec": true,
-            "pbe": false,
-            "prkgen": true,
+        // Keep this payload aligned with isideload's AnisetteData.get_client_provided_data().
+        // GrandSlam expects these four flags as strings, not plist Boolean values.
+        var clientDictionary: [String: any Sendable] = [
+            "bootstrap": "true",
+            "icscrec": "true",
+            "loc": "en_US",
+            "pbe": "false",
+            "prkgen": "true",
             "svct": customHeaders.grandSlam.service,
-            "capp": "Xcode",
-            "loc": anisetteData.locale,
-            "X-Apple-Locale": anisetteData.locale,
-            "X-Apple-I-MD": anisetteData.oneTimePassword,
-            "X-Apple-I-MD-M": anisetteData.machineID,
-            "X-Mme-Device-Id": anisetteData.deviceID,
-            "X-Apple-I-MD-LU": anisetteData.localUserID,
-            "X-Apple-I-MD-RINFO": anisetteData.routingInfo,
-            "X-Apple-I-SRL-NO": anisetteData.serialNumber,
-            "X-Apple-I-Client-Time": anisetteData.clientTime,
-            "X-Apple-I-TimeZone": anisetteData.timeZone
+            "capp": "Xcode"
         ]
+        clientDictionary["X-Mme-Device-Id"] = anisetteData.deviceID
+        clientDictionary["X-Apple-I-MD"] = anisetteData.oneTimePassword
+        clientDictionary["X-Apple-I-MD-M"] = anisetteData.machineID
+
+        // isideload resolves gsService from Apple's URL bag before sending auth requests.
+        let grandSlamServiceURL = try await fetchGrandSlamServiceURL(anisetteData: anisetteData)
 
         guard let srpClient = SRPClient(),
               let publicKey = srpClient.startAuthentication()
@@ -65,7 +64,11 @@ public extension DeveloperPortal {
         ]
 
         debugLog("[SideSign] Sending authentication 'init' request...")
-        let initResponse = try await sendAuthenticationRequest(parameters: initParameters, anisetteData: anisetteData)
+        let initResponse = try await sendAuthenticationRequest(
+            parameters: initParameters,
+            anisetteData: anisetteData,
+            requestURL: grandSlamServiceURL
+        )
 
         guard let c = initResponse["c"] as? String,
               let salt = initResponse["s"] as? Data,
@@ -128,7 +131,11 @@ public extension DeveloperPortal {
             "u": sanitizedAppleID
         ]
 
-        let completeResponseDictionary = try await sendAuthenticationRequest(parameters: completeParameters, anisetteData: anisetteData)
+        let completeResponseDictionary = try await sendAuthenticationRequest(
+            parameters: completeParameters,
+            anisetteData: anisetteData,
+            requestURL: grandSlamServiceURL
+        )
         debugLog("[SideSign] SRP complete step finished.")
 
         guard let encryptedData = completeResponseDictionary["spd"] as? Data else {
@@ -288,7 +295,13 @@ public extension DeveloperPortal {
             "u": dsid
         ]
 
-        let fetchedToken = try await fetchAuthToken(app: app, parameters: appTokensParameters, sessionKey: sessionKey, anisetteData: anisetteData)
+        let fetchedToken = try await fetchAuthToken(
+            app: app,
+            parameters: appTokensParameters,
+            sessionKey: sessionKey,
+            anisetteData: anisetteData,
+            requestURL: grandSlamServiceURL
+        )
         let session = Session(
             dsid: dsid,
             authToken: fetchedToken.token,
@@ -303,8 +316,69 @@ public extension DeveloperPortal {
         return AuthSession(account: account, session: session)
     }
 
-    func sendAuthenticationRequest(parameters requestParameters: [String: any Sendable], anisetteData: AnisetteData) async throws -> [String: any Sendable] {
-        let requestURL = Constants.URLs.grandSlamAuth
+    private func fetchGrandSlamServiceURL(anisetteData: AnisetteData) async throws -> URL {
+        let h = customHeaders
+        var request = URLRequest(url: Constants.URLs.grandSlamLookup)
+        request.httpMethod = "GET"
+
+        // These are the same base headers used by isideload when it fetches the URL bag.
+        let headers: [String: String] = [
+            "Content-Type": "text/x-xml-plist",
+            "Accept": "text/x-xml-plist",
+            "X-Mme-Client-Info": anisetteData.clientInfo,
+            "User-Agent": h.grandSlam.userAgent,
+            "X-Apple-Client-App-Name": "Xcode",
+            "X-Apple-I-Client-Bundle-Id": "com.apple.dt.Xcode",
+            "X-Xcode-Version": "27.0 (27A5218g)",
+            "X-Apple-App-Info": h.grandSlam.authApp,
+            "X-Apple-I-SRL-NO": "C02000000000",
+            "Connection": "close"
+        ]
+        headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
+
+        verboseLog("[SideSign] Fetching GrandSlam URL bag from \(Constants.URLs.grandSlamLookup.absoluteString)")
+        let (data, response) = try await session.data(for: request)
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let rawPayload = String(data: data, encoding: .utf8) ?? data.base64EncodedString()
+
+        guard (200..<300).contains(statusCode) else {
+            throw ServerError.badServerResponse(
+                reason: "GrandSlam URL bag request failed (HTTP \(statusCode))",
+                jsonPayload: rawPayload
+            )
+        }
+
+        let propertyList: Any
+        do {
+            propertyList = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+        } catch {
+            throw ServerError.invalidResponseFormat(rawPayload: rawPayload)
+        }
+
+        guard let responseDictionary = propertyList as? [String: Any],
+              let urls = responseDictionary["urls"] as? [String: Any],
+              let serviceURLString = urls["gsService"] as? String else {
+            throw ServerError.missingKey(key: "urls/gsService", jsonPayload: rawPayload)
+        }
+
+        guard let serviceURL = URL(string: serviceURLString),
+              serviceURL.scheme?.lowercased() == "https",
+              serviceURL.host != nil else {
+            throw ServerError.badServerResponse(
+                reason: "GrandSlam URL bag returned an invalid gsService URL",
+                jsonPayload: serviceURLString
+            )
+        }
+
+        verboseLog("[SideSign] GrandSlam gsService URL: \(serviceURL.absoluteString)")
+        return serviceURL
+    }
+
+    func sendAuthenticationRequest(
+        parameters requestParameters: [String: any Sendable],
+        anisetteData: AnisetteData,
+        requestURL: URL
+    ) async throws -> [String: any Sendable] {
         let h = customHeaders
 
         let parameters: [String: any Sendable] = [
@@ -320,13 +394,13 @@ public extension DeveloperPortal {
 
         let headers: [String: String] = [
             "Content-Type": "text/x-xml-plist",
-            "X-MMe-Client-Info": anisetteData.clientInfo,
-            "Accept": "*/*",
+            "Accept": "text/x-xml-plist",
+            "X-Mme-Client-Info": anisetteData.clientInfo,
             "User-Agent": h.grandSlam.userAgent,
             "X-Apple-Client-App-Name": "Xcode",
             "X-Apple-I-Client-Bundle-Id": "com.apple.dt.Xcode",
-            "X-Apple-App-Info": h.grandSlam.authApp,
             "X-Xcode-Version": "27.0 (27A5218g)",
+            "X-Apple-App-Info": h.grandSlam.authApp,
             "X-Apple-I-SRL-NO": "C02000000000",
             "Connection": "close"
         ]
@@ -392,8 +466,18 @@ public extension DeveloperPortal {
         let timeToLive: TimeInterval?
     }
 
-    private func fetchAuthToken(app: String, parameters: [String: any Sendable], sessionKey: Data, anisetteData: AnisetteData) async throws -> FetchedAuthToken {
-        let responseDictionary = try await sendAuthenticationRequest(parameters: parameters, anisetteData: anisetteData)
+    private func fetchAuthToken(
+        app: String,
+        parameters: [String: any Sendable],
+        sessionKey: Data,
+        anisetteData: AnisetteData,
+        requestURL: URL
+    ) async throws -> FetchedAuthToken {
+        let responseDictionary = try await sendAuthenticationRequest(
+            parameters: parameters,
+            anisetteData: anisetteData,
+            requestURL: requestURL
+        )
 
         guard let encryptedToken = responseDictionary["et"] as? Data else {
             let payload = prettyJSONString(from: responseDictionary)
