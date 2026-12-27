@@ -75,9 +75,14 @@ public extension DeveloperPortal {
             "o": "listDevices",
             "u": session.dsid
         ]
-        let responseDict = try await sendAuthenticationRequest(parameters: parameters, anisetteData: session.anisetteData)
+        let grandSlamServiceURL = try await fetchGrandSlamServiceURL(anisetteData: session.anisetteData)
+        let responseDict = try await sendAuthenticationRequest(
+            parameters: parameters,
+            anisetteData: session.anisetteData,
+            requestURL: grandSlamServiceURL
+        )
         if let devicesList = responseDict["devices"] as? [[String: Any]] {
-            return devicesList.compactMap { dict in
+            return devicesList.compactMap { (dict: [String: Any]) -> AuthDevice? in
                 guard let id = (dict["id"] as? String) ?? (dict["deviceId"] as? String) else { return nil }
                 let name = dict["name"] as? String ?? "Device"
                 let model = dict["model"] as? String
@@ -139,7 +144,12 @@ public extension DeveloperPortal {
             "deviceId": id,
             "u": session.dsid
         ]
-        let responseDict = try await sendAuthenticationRequest(parameters: parameters, anisetteData: session.anisetteData)
+        let grandSlamServiceURL = try await fetchGrandSlamServiceURL(anisetteData: session.anisetteData)
+        let responseDict = try await sendAuthenticationRequest(
+            parameters: parameters,
+            anisetteData: session.anisetteData,
+            requestURL: grandSlamServiceURL
+        )
         let success = (responseDict["status"] as? Int == 0) || (responseDict["ec"] as? Int == 0) || responseDict["Status"] != nil
         debugLog("[SideSign] removeAuthDevice GSA result: \(success)")
         return success
