@@ -634,7 +634,16 @@ struct LoginSlide: View {
                 isLoggingIn = false
                 // If 2FA is needed, don't show error - the 2FA input will be shown
                 if !viewModel.loginViewModel.needVerificationCode {
-                    viewModel.errorMessage = error.localizedDescription
+                    // Preserve the exact SideSign server message and error code.
+                    if let serverError = error as? ServerError {
+                        viewModel.errorMessage = serverError.description
+                    } else if let localized = error as? LocalizedError,
+                              let description = localized.errorDescription,
+                              !description.isEmpty {
+                        viewModel.errorMessage = description
+                    } else {
+                        viewModel.errorMessage = String(describing: error)
+                    }
                     viewModel.showError = true
                 }
             }
