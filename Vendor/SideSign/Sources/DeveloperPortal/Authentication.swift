@@ -316,7 +316,7 @@ public extension DeveloperPortal {
         return AuthSession(account: account, session: session)
     }
 
-    private func fetchGrandSlamServiceURL(anisetteData: AnisetteData) async throws -> URL {
+    func fetchGrandSlamServiceURL(anisetteData: AnisetteData) async throws -> URL {
         let h = customHeaders
         var request = URLRequest(url: Constants.URLs.grandSlamLookup)
         request.httpMethod = "GET"
