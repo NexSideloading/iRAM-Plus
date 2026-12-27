@@ -117,203 +117,196 @@ struct WelcomeSlide: View {
 // MARK: - Settings Slide
 struct SettingsSlide: View {
     @ObservedObject var viewModel: WizardViewModel
-    
+
     var body: some View {
-        VStack(spacing: 20) {
-            HStack {
+        VStack(spacing: 0) {
+            // Breadcrumb navigation stays visible while the settings content scrolls.
+            HStack(spacing: 8) {
                 Button(action: {
                     viewModel.loginViewModel.cancelAuthentication()
                     viewModel.goToStep(.welcome)
                 }) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: "chevron.left")
-                        Text("Back")
+                            .font(.caption.weight(.semibold))
+                        Text("Welcome")
+                            .font(.subheadline.weight(.medium))
                     }
-                    .font(.headline)
                     .foregroundStyle(.blue)
                 }
+                .buttonStyle(.plain)
+
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+
+                Text("Settings")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+
                 Spacer()
             }
             .padding(.horizontal)
-            .padding(.top, 10)
-            
-            Spacer()
-            
-            Text("Settings")
-                .font(.system(size: 32, weight: .bold))
-                .foregroundStyle(.primary)
-            
-            Spacer()
-            
-            VStack(alignment: .leading, spacing: 15) {
-                Text("Anisette Server")
-                    .font(.headline)
-                
-                if viewModel.anisetteServers.isEmpty {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                } else {
-                    Picker(selection: $viewModel.selectedAnisetteServer) {
-                        ForEach(viewModel.anisetteServers) { server in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(server.name)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+
+            // Keep the controls scrollable on smaller screens and with larger text sizes.
+            ScrollView {
+                VStack(spacing: 20) {
+                    Text("Settings")
+                        .font(.system(size: 32, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+
+                    VStack(alignment: .leading, spacing: 15) {
+                        Text("Anisette Server")
+                            .font(.headline)
+
+                        if viewModel.anisetteServers.isEmpty {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                        } else {
+                            Picker(selection: $viewModel.selectedAnisetteServer) {
+                                ForEach(viewModel.anisetteServers) { server in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(server.name)
+                                            .font(.body)
+                                        Text(server.address)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .tag(server)
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Custom")
+                                        .font(.body)
+                                    Text("Enter custom URL")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .tag(AnisetteServer.custom)
+                            } label: {
+                                EmptyView()
+                            }
+                            .pickerStyle(.menu)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+
+                        if viewModel.selectedAnisetteServer == AnisetteServer.custom {
+                            TextField("https://example.com", text: $viewModel.customAnisetteURL)
+                                .textFieldStyle(.roundedBorder)
+                                .autocapitalization(.none)
+                                .keyboardType(.URL)
+                        }
+
+                        Text("This server provides device authentication data for Apple Developer API access.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding()
+                    .background(Color(UIColor.secondarySystemGroupedBackground))
+                    .cornerRadius(15)
+                    .padding(.horizontal)
+
+                    VStack(alignment: .leading, spacing: 15) {
+                        Text("Options")
+                            .font(.headline)
+
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Save login to keychain")
                                     .font(.body)
-                                Text(server.address)
+                                Text("Automatically save your Apple Account and password for faster login.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
-                            .tag(server)
+                            Spacer()
+                            Toggle("", isOn: $viewModel.saveLoginToKeychain)
+                                .labelsHidden()
                         }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Custom")
-                                .font(.body)
-                            Text("Enter custom URL")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .tag(AnisetteServer.custom)
-                    } label: {
-                        EmptyView()
-                    }
-                    .pickerStyle(.menu)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                
-                if viewModel.selectedAnisetteServer == AnisetteServer.custom {
-                    TextField("https://example.com", text: $viewModel.customAnisetteURL)
-                        .textFieldStyle(.roundedBorder)
-                        .autocapitalization(.none)
-                        .keyboardType(.URL)
-                }
-                
-                Text("This server provides device authentication data for Apple Developer API access.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding()
-            .background(Color(UIColor.secondarySystemGroupedBackground))
-            .cornerRadius(15)
-            .padding(.horizontal)
-            
-            VStack(alignment: .leading, spacing: 15) {
-                Text("Client Info")
-                    .font(.headline)
-                Text("Apple client metadata sent with Anisette requests.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                TextEditor(text: $viewModel.anisetteClientInfo)
-                    .font(.system(.footnote, design: .monospaced))
-                    .frame(minHeight: 72)
-                    .padding(6)
-                    .background(Color(UIColor.tertiarySystemGroupedBackground))
-                    .cornerRadius(10)
-                Text("User Agent")
-                    .font(.headline)
-                TextField("AuthKit user agent", text: $viewModel.anisetteUA)
-                    .font(.system(.footnote, design: .monospaced))
-                    .textFieldStyle(.roundedBorder)
-                    .autocapitalization(.none)
-                    .disableAutocorrection(true)
-            }
-            .padding()
-            .background(Color(UIColor.secondarySystemGroupedBackground))
-            .cornerRadius(15)
-            .padding(.horizontal)
 
-            VStack(alignment: .leading, spacing: 15) {
-                Text("Options")
-                    .font(.headline)
-                
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Save login to keychain")
-                            .font(.body)
-                        Text("Automatically save your Apple Account and password for faster login.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Debugging")
+                                    .font(.body)
+                                Text("Show detailed debug logs in error alerts")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $viewModel.enableDebugging)
+                                .labelsHidden()
+                        }
                     }
-                    Spacer()
-                    Toggle("", isOn: $viewModel.saveLoginToKeychain)
-                        .labelsHidden()
-                }
-                
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Debugging")
-                            .font(.body)
-                        Text("Show detailed debug logs in error alerts")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Toggle("", isOn: $viewModel.enableDebugging)
-                        .labelsHidden()
-                }
-            }
-            .padding()
-            .background(Color(UIColor.secondarySystemGroupedBackground))
-            .cornerRadius(15)
-            .padding(.horizontal)
-            
-            VStack(alignment: .leading, spacing: 15) {
-                Text("Entitlements")
-                    .font(.headline)
-                
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Increased Memory Limit")
-                            .font(.body)
-                        Text("Allows supported devices to provide your app with a higher memory limit")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Toggle("", isOn: $viewModel.enableIncreasedMemoryLimit)
-                        .labelsHidden()
-                }
-                
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Extended Virtual Addressing")
-                            .font(.body)
-                        Text("Increases the virtual address space available to apps for using more memory")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("Requires paid Apple Developer Program ($99/year)")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
-                    Spacer()
-                    Toggle("", isOn: $viewModel.enableExtendedVirtualAddressing)
-                        .labelsHidden()
-                }
-                
-                Text("At least one capability must be enabled. When both are selected, iRAM+ prioritises Increased Memory Limit.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding()
-            .background(Color(UIColor.secondarySystemGroupedBackground))
-            .cornerRadius(15)
-            .padding(.horizontal)
-            
-            Button(action: {
-                viewModel.clearKeychain()
-                viewModel.errorMessage = "Saved logins cleared successfully."
-                viewModel.showError = true
-            }) {
-                Text("Clear saved logins")
-                    .font(.headline)
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity)
                     .padding()
-                    .background(Color.red.opacity(0.1))
+                    .background(Color(UIColor.secondarySystemGroupedBackground))
                     .cornerRadius(15)
+                    .padding(.horizontal)
+
+                    VStack(alignment: .leading, spacing: 15) {
+                        Text("Entitlements")
+                            .font(.headline)
+
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Increased Memory Limit")
+                                    .font(.body)
+                                Text("Allows supported devices to provide your app with a higher memory limit")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $viewModel.enableIncreasedMemoryLimit)
+                                .labelsHidden()
+                        }
+
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Extended Virtual Addressing")
+                                    .font(.body)
+                                Text("Increases the virtual address space available to apps for using more memory")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text("Requires paid Apple Developer Program ($99/year)")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $viewModel.enableExtendedVirtualAddressing)
+                                .labelsHidden()
+                        }
+
+                        Text("At least one capability must be enabled. When both are selected, iRAM+ prioritises Increased Memory Limit.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding()
+                    .background(Color(UIColor.secondarySystemGroupedBackground))
+                    .cornerRadius(15)
+                    .padding(.horizontal)
+
+                    Button(action: {
+                        viewModel.clearKeychain()
+                        viewModel.errorMessage = "Saved logins cleared successfully."
+                        viewModel.showError = true
+                    }) {
+                        Text("Clear saved logins")
+                            .font(.headline)
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity)
+                            .padding()
+                            .background(Color.red.opacity(0.1))
+                            .cornerRadius(15)
+                    }
+                    .padding(.horizontal)
+                }
+                .padding(.top, 12)
+                .padding(.bottom, 20)
             }
-            .padding(.horizontal)
-            
+
+            // Done remains available without needing to scroll to the bottom.
             Button(action: {
-                DataManager.shared.model.anisetteServerURL = viewModel.anisetteServerURL
                 DataManager.shared.model.anisetteServerURL = viewModel.anisetteServerURL
                 AnisetteDataManager.shared.clearCache()
                 viewModel.goToStep(.welcome)
@@ -327,11 +320,10 @@ struct SettingsSlide: View {
                     .cornerRadius(15)
             }
             .padding(.horizontal)
-            .padding(.bottom, 30)
-            
-            Spacer()
+            .padding(.top, 12)
+            .padding(.bottom, 16)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(UIColor.systemGroupedBackground))
         .keyboardAdaptive()
         .frame(maxWidth: 600)
