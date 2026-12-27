@@ -93,7 +93,17 @@ final class LoginViewModel: ObservableObject {
             return true
         } catch {
             if isAuthenticationCancellationRequested { throw CancellationError() }
-            logs += "Authentication failed: \(error.localizedDescription)\n"
+            let errorDetails: String
+            if let serverError = error as? ServerError {
+                errorDetails = serverError.description
+            } else if let localized = error as? LocalizedError,
+                      let description = localized.errorDescription,
+                      !description.isEmpty {
+                errorDetails = description
+            } else {
+                errorDetails = String(describing: error)
+            }
+            logs += "Authentication failed: \(errorDetails)\n"
             if let localized = error as? LocalizedError,
                let reason = localized.failureReason {
                 logs += "Reason: \(reason)\n"
@@ -106,7 +116,7 @@ final class LoginViewModel: ObservableObject {
     /// Apple can reject an otherwise provisioned Anisette identity with -29004.
     /// Only that environment error triggers a fresh identity; credential and 2FA
     /// errors are returned immediately and never blindly retried.
-    private func authenticateWithAnisetteRecovery(maxAttempts: Int = 20) async throws -> AuthSession {
+    private func authenticateWithAnisetteRecovery(maxAttempts: Int = 2) async throws -> AuthSession {
         for attempt in 1...maxAttempts {
             guard !isAuthenticationCancellationRequested else { throw CancellationError() }
 
