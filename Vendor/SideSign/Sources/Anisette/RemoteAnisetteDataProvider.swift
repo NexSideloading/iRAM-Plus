@@ -56,52 +56,85 @@ public struct RemoteAnisetteDataProvider: AnisetteDataProvider, Sendable {
         identifier: [UInt8],
         adiPb: [UInt8]
     ) async throws -> AnisetteDataResponse {
-        let cleanIdentifier = identifier.map { String(format: "%02x", $0) }.joined()
+        // The V3 protocol uses Base64-encoded raw identifier bytes. This matches
+        // isideload and StosSign; hex-encoding the UUID changes the server identity.
+        let encodedIdentifier = Data(identifier).base64EncodedString()
         let baseURL = serverURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
 
-        // 1. If adiPb is present, attempt v3 /v3/get_headers
+        // Prefer the V3 API. Only fall back to the legacy root endpoint when the
+        // server explicitly does not expose the V3 route.
         if !adiPb.isEmpty {
-            if let v3HeadersURL = URL(string: "\(baseURL)/\(Constants.URLs.v3GetHeaders)") {
-                var postReq = URLRequest(url: v3HeadersURL)
-                postReq.timeoutInterval = Constants.Anisette.remoteRequestTimeout
-                postReq.httpMethod = "POST"
-                postReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                postReq.cachePolicy = .reloadIgnoringLocalCacheData
-
-                let payload: [String: String] = [
-                    "identifier": cleanIdentifier,
-                    "adi_pb": Data(adiPb).base64EncodedString()
-                ]
-                postReq.httpBody = try JSONSerialization.data(withJSONObject: payload)
-
-                if let (data, response) = try? await URLSession.shared.data(for: postReq),
-                   let httpResp = response as? HTTPURLResponse, httpResp.isSuccess,
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: String] {
-                    if let result = json["result"], result == "GetHeadersError" {
-                        let msg = json["message"] ?? "GetHeadersError"
-                        throw AnisetteError.badServerResponse(statusCode: -1, payload: msg)
-                    }
-                    return try AnisetteDataResponse(from: json)
-                }
+            guard let v3HeadersURL = URL(string: "\(baseURL)/\(Constants.URLs.v3GetHeaders)") else {
+                throw AnisetteError.invalidURL
             }
+
+            var postReq = URLRequest(url: v3HeadersURL)
+            postReq.timeoutInterval = Constants.Anisette.remoteRequestTimeout
+            postReq.httpMethod = "POST"
+            postReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            postReq.setValue("application/json", forHTTPHeaderField: "Accept")
+            postReq.cachePolicy = .reloadIgnoringLocalCacheData
+
+            let payload: [String: String] = [
+                "identifier": encodedIdentifier,
+                "adi_pb": Data(adiPb).base64EncodedString()
+            ]
+            postReq.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+            let (data, httpResp) = try await performRequestWithTransientRetry(
+                postReq,
+                endpoint: "V3 /get_headers"
+            )
+
+            if httpResp.isSuccess {
+                let json = try decodeAnisetteJSON(
+                    data,
+                    response: httpResp,
+                    endpoint: "V3 /get_headers"
+                )
+                if json["result"] == "GetHeadersError" {
+                    let message = json["message"] ?? "GetHeadersError"
+                    throw AnisetteError.badServerResponse(
+                        statusCode: httpResp.statusCode,
+                        payload: message
+                    )
+                }
+                return try AnisetteDataResponse(from: json)
+            }
+
+            guard httpResp.statusCode == 404 || httpResp.statusCode == 405 else {
+                throw AnisetteError.badServerResponse(
+                    statusCode: httpResp.statusCode,
+                    payload: responseDetails(data: data, response: httpResp)
+                )
+            }
+
+            debugLog("[RemoteAnisetteDataProvider] V3 endpoint is unavailable (HTTP \(httpResp.statusCode)); trying legacy root endpoint.")
         }
 
-        // 2. Fallback to legacy v1 root GET
+        // Legacy V1 fallback. A malformed HTML/text response is reported as a
+        // structured server error rather than leaking NSJSONSerialization 3840.
         var request = URLRequest(url: serverURL)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = Constants.Anisette.remoteRequestTimeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResp = response as? HTTPURLResponse, httpResp.isSuccess else {
-            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-            let payload = String(data: data, encoding: .utf8) ?? ""
-            throw AnisetteError.badServerResponse(statusCode: status, payload: payload)
+        let (data, httpResp) = try await performRequestWithTransientRetry(
+            request,
+            endpoint: "legacy root"
+        )
+        guard httpResp.isSuccess else {
+            throw AnisetteError.badServerResponse(
+                statusCode: httpResp.statusCode,
+                payload: responseDetails(data: data, response: httpResp)
+            )
         }
 
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: String] else {
-            throw AnisetteError.invalidAnisetteData
-        }
-
+        let json = try decodeAnisetteJSON(
+            data,
+            response: httpResp,
+            endpoint: "legacy root"
+        )
         return try AnisetteDataResponse(from: json)
     }
 
@@ -124,7 +157,8 @@ public struct RemoteAnisetteDataProvider: AnisetteDataProvider, Sendable {
         let webSocketTask = URLSession.shared.webSocketTask(with: webSocketURL)
         webSocketTask.resume()
 
-        let cleanIdentifier = identifier.map { String(format: "%02x", $0) }.joined()
+        // Remote V3 provisioning expects the raw 16-byte identifier in Base64 form.
+        let encodedIdentifier = Data(identifier).base64EncodedString()
 
         do {
             while true {
@@ -135,7 +169,7 @@ public struct RemoteAnisetteDataProvider: AnisetteDataProvider, Sendable {
 
                 switch result {
                 case "GiveIdentifier":
-                    try await sendWebSocketJSON(["identifier": cleanIdentifier], to: webSocketTask)
+                    try await sendWebSocketJSON(["identifier": encodedIdentifier], to: webSocketTask)
 
                 case "GiveStartProvisioningData":
                     let spimBase64 = Data(spim).base64EncodedString()
@@ -198,6 +232,79 @@ public struct RemoteAnisetteDataProvider: AnisetteDataProvider, Sendable {
                 throw AnisetteError.badServerResponse(statusCode: -1, payload: "Remote provisioning end error: \(msg)")
             }
         }
+    }
+
+    private func performRequestWithTransientRetry(
+        _ request: URLRequest,
+        endpoint: String
+    ) async throws -> (Data, HTTPURLResponse) {
+        let retryableStatuses: Set<Int> = [500, 502, 503, 504]
+        let retryableURLErrorCodes: Set<Int> = [-1001, -1003, -1004, -1005]
+        let maximumAttempts = 3
+        var lastError: Error?
+
+        for attempt in 1...maximumAttempts {
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let httpResponse = response as? HTTPURLResponse else {
+                    throw AnisetteError.badServerResponse(
+                        statusCode: -1,
+                        payload: "\(endpoint) returned a non-HTTP response."
+                    )
+                }
+
+                if retryableStatuses.contains(httpResponse.statusCode), attempt < maximumAttempts {
+                    debugLog("[RemoteAnisetteDataProvider] \(endpoint) returned HTTP \(httpResponse.statusCode); retrying (\(attempt + 1)/\(maximumAttempts)).")
+                    try await Task.sleep(nanoseconds: UInt64(attempt) * 400_000_000)
+                    continue
+                }
+
+                return (data, httpResponse)
+            } catch {
+                lastError = error
+                let nsError = error as NSError
+                let isTransientNetworkError =
+                    nsError.domain == NSURLErrorDomain
+                    && retryableURLErrorCodes.contains(nsError.code)
+
+                guard isTransientNetworkError, attempt < maximumAttempts else {
+                    throw error
+                }
+
+                debugLog("[RemoteAnisetteDataProvider] \(endpoint) network error (\(nsError.code)); retrying (\(attempt + 1)/\(maximumAttempts)).")
+                try await Task.sleep(nanoseconds: UInt64(attempt) * 400_000_000)
+            }
+        }
+
+        throw lastError ?? AnisetteError.badServerResponse(
+            statusCode: -1,
+            payload: "\(endpoint) failed without an HTTP response."
+        )
+    }
+
+    private func decodeAnisetteJSON(
+        _ data: Data,
+        response: HTTPURLResponse,
+        endpoint: String
+    ) throws -> [String: String] {
+        do {
+            return try JSONDecoder().decode([String: String].self, from: data)
+        } catch {
+            let details = responseDetails(data: data, response: response)
+            throw AnisetteError.badServerResponse(
+                statusCode: response.statusCode,
+                payload: "\(endpoint) did not return a valid JSON object of string values. \(details) Parser: \(error.localizedDescription)"
+            )
+        }
+    }
+
+    private func responseDetails(data: Data, response: HTTPURLResponse) -> String {
+        let contentType = response.value(forHTTPHeaderField: "Content-Type") ?? "unknown"
+        let body = String(
+            decoding: data.prefix(512),
+            as: UTF8.self
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        return "Content-Type: \(contentType); response: \(body.isEmpty ? "<empty>" : body)"
     }
 
     private func sendWebSocketJSON(_ dict: [String: String], to webSocketTask: URLSessionWebSocketTask) async throws {
