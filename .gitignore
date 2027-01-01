@@ -1,0 +1,5 @@
+xtool/
+.bsp/
+.build/
+*.ipa
+.DS_Store
