@@ -120,30 +120,19 @@ struct SettingsSlide: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Breadcrumb navigation stays visible while the settings content scrolls.
-            HStack(spacing: 8) {
+            // Match the standard wizard back navigation.
+            HStack {
                 Button(action: {
                     viewModel.loginViewModel.cancelAuthentication()
                     viewModel.goToStep(.welcome)
                 }) {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Image(systemName: "chevron.left")
-                            .font(.caption.weight(.semibold))
-                        Text("Welcome")
-                            .font(.subheadline.weight(.medium))
+                        Text("Back")
                     }
+                    .font(.headline)
                     .foregroundStyle(.blue)
                 }
-                .buttonStyle(.plain)
-
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-
-                Text("Settings")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-
                 Spacer()
             }
             .padding(.horizontal)
@@ -721,7 +710,7 @@ struct AppsListSlide: View {
     @ObservedObject var viewModel: WizardViewModel
     @StateObject private var appIDViewModel = AppIDViewModel()
     @State private var isLoading = true
-    
+
     var body: some View {
         VStack(spacing: 20) {
             HStack {
@@ -738,26 +727,33 @@ struct AppsListSlide: View {
                 Spacer()
             }
             .padding(.horizontal)
-            Spacer()
-            
-            Text("Choose an App")
-                .font(.system(size: 28, weight: .bold))
-                .foregroundStyle(.primary)
-            
-            Text("Select an app to add entitlements to")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal)
-            
+
+            // Keep the page title and explanation at the top, including when
+            // the account has no registered apps.
+            VStack(spacing: 8) {
+                Text("Choose an App")
+                    .font(.system(size: 28, weight: .bold))
+                    .foregroundStyle(.primary)
+
+                Text("Select an app to add entitlements to")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+            }
+
             if isLoading {
                 ProgressView()
                     .scaleEffect(1.5)
                     .frame(maxWidth: .infinity)
+                    .padding(.top, 12)
             } else if appIDViewModel.appIDs.isEmpty {
                 Text("No apps found")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
+                    .padding(.top, 4)
+
+                Spacer(minLength: 0)
             } else {
                 ScrollView {
                     VStack(spacing: 12) {
@@ -773,7 +769,7 @@ struct AppsListSlide: View {
                                         .aspectRatio(contentMode: .fit)
                                         .frame(width: 50, height: 50)
                                         .clipShape(RoundedRectangle(cornerRadius: 10))
-                                    
+
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(appID.name)
                                             .font(.headline)
@@ -793,11 +789,12 @@ struct AppsListSlide: View {
                         }
                     }
                     .padding(.horizontal)
-                    .padding(.bottom) // Add padding at bottom
+                    .padding(.bottom)
                 }
+                .frame(maxHeight: .infinity)
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task {
             do {
                 try await appIDViewModel.fetchAppIDs()

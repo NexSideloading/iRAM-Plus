@@ -314,7 +314,14 @@ class WizardViewModel: ObservableObject {
                 server.kind.map { $0 != 0 } ?? true
             }
 
-            // Restore saved selection or default to the first available server.
+            // Keep an explicit saved choice, but use jkcoxson as the default
+            // whenever there is no saved choice or the saved server disappeared.
+            let defaultServer = anisetteServers.first(where: {
+                $0.address.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    .caseInsensitiveCompare("https://mac-ani.jkcoxson.com") == .orderedSame
+                || $0.name.caseInsensitiveCompare("jkcoxson") == .orderedSame
+            }) ?? anisetteServers.first
+
             isRestoringServer = true
 
             if let savedName = UserDefaults.standard.string(
@@ -334,14 +341,14 @@ class WizardViewModel: ObservableObject {
                     // Restore the saved selection if it still exists in the filtered list.
                     anisetteServerURL = savedServer.address
                     selectedAnisetteServer = savedServer
-                } else if let firstServer = anisetteServers.first {
+                } else if let defaultServer {
                     // The saved server was removed or filtered out.
-                    anisetteServerURL = firstServer.address
-                    selectedAnisetteServer = firstServer
+                    anisetteServerURL = defaultServer.address
+                    selectedAnisetteServer = defaultServer
                 }
-            } else if let firstServer = anisetteServers.first {
-                anisetteServerURL = firstServer.address
-                selectedAnisetteServer = firstServer
+            } else if let defaultServer {
+                anisetteServerURL = defaultServer.address
+                selectedAnisetteServer = defaultServer
             }
 
             isRestoringServer = false
