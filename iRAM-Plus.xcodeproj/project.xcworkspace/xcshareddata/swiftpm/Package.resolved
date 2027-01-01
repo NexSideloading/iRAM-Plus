@@ -38,15 +38,6 @@
       }
     },
     {
-      "identity" : "sidesign",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/SideStore/SideSign.git",
-      "state" : {
-        "branch" : "main",
-        "revision" : "752d1ef602aa792a432ffa1e71646dc1ecf7363c"
-      }
-    },
-    {
       "identity" : "swift-asn1",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-asn1.git",

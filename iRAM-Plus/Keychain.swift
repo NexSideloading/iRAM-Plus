@@ -49,10 +49,11 @@ public class Keychain {
     @KeychainItem(key: "appleIDPassword")
     private var oldAppleIDPassword: String?
 
-    @KeychainItem(key: "identifier")
+    // V3 resets identities provisioned with the previous remote identifier/header format.
+    @KeychainItem(key: "identifier_v3")
     public var identifier: String?
 
-    @KeychainItem(key: "adiPb")
+    @KeychainItem(key: "adiPb_v3")
     public var adiPb: String?
 
     /// Converts existing iRAM+ / SideStore identifier storage into an AnisetteKit UUID.

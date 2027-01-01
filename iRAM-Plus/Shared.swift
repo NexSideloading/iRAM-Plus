@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import CryptoKit
 import SideSign
 import AnisetteKit
 
@@ -58,8 +59,8 @@ extension String: @retroactive LocalizedError {
 class SharedModel: ObservableObject {
     @Published var isLogin = false
     @AppStorage("AnisetteServer") var anisetteServerURL = "https://new.ani.sidestore.io"
-    @AppStorage("AnisetteClientInfo") var anisetteClientInfo = "<iMac18,3> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-    @AppStorage("AnisetteUA") var anisetteUA = "AuthKit/1 (Macintosh; OS X 27.0) (com.apple.akd/1.0)"
+    @AppStorage("AnisetteClientInfoV3") var anisetteClientInfo = "<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+    @AppStorage("AnisetteUAV3") var anisetteUA = "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0"
     @Published var anisetteHeader: AnisetteRequestHeaders?
     var session: Session?
     var account: Account?
@@ -89,9 +90,19 @@ class DataManager {
         let savedBlob = savedIdentifier == nil ? nil : keychain.adiPb.flatMap { Data(base64Encoded: $0) }
 
         let manager = AnisetteDataManager(mode: .remote(server: url))
+        // Keep Apple's provisioning identity consistent with the UUID sent to
+        // the remote V3 service. StosSign and isideload derive MD-LU from these bytes.
+        let identifierBytes = withUnsafeBytes(of: identifier.uuid) { Data($0) }
+        let localUserID = SHA256.hash(data: identifierBytes)
+            .map { String(format: "%02x", Int($0)) }
+            .joined()
+
         let headers = AnisetteRequestHeaders().with {
             $0.clientInfo = sharedModel.anisetteClientInfo
             $0.userAgent = sharedModel.anisetteUA
+            $0.deviceID = identifier.uuidString.uppercased()
+            $0.localUserID = localUserID
+            $0.serialNumber = "C02000000000"
         }
         sharedModel.anisetteHeader = headers
 
